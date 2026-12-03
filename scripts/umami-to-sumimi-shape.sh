@@ -61,14 +61,19 @@ echo "the instance's half: $INSTANCE_HEX"
 
 # **The shape** — Sumimi's columns, Umami's ids.
 "$DUCKDB" sql "
+SET TimeZone = 'UTC';
 COPY (
     WITH events AS (
         SELECT
             e.event_id,
-            e.website_id::VARCHAR AS website_id,
+            -- **The types are ours**: the website id is a uuid, the
+            -- visitor's id is a byte string (Umami's own visitor id is
+            -- sixteen bytes; ours is eight), and the moments are timestamps
+            -- (the timezone is UTC — the one Umami's database runs in).
+            e.website_id AS website_id,
             e.visit_id,
-            e.session_id,
-            e.created_at,
+            CAST(e.session_id AS BLOB) AS session_id,
+            CAST(e.created_at AS TIMESTAMP) AS created_at,
             e.url_path,
             e.url_query,
             e.page_title,
@@ -104,7 +109,7 @@ COPY (
             s.region AS subdivision,
             s.city,
             -- **The session's start** — the first event of that visit.
-            min(e.created_at) OVER (PARTITION BY e.visit_id) AS session_start
+            CAST(min(e.created_at) OVER (PARTITION BY e.visit_id) AS TIMESTAMP) AS session_start
         FROM read_parquet('$IN/website_event.parquet') e
         LEFT JOIN read_parquet('$IN/session.parquet') s ON s.session_id = e.session_id
     )
@@ -114,9 +119,11 @@ COPY (
         visit_id,
         session_id,
         session_start,
-        NULL::VARCHAR AS ip,
-        NULL::VARCHAR AS ip_prefix,
-        NULL::VARCHAR AS user_agent,
+        -- **Umami does not keep the address** — so ours is empty, and empty
+        -- is what our schema's default is (the column may not be null).
+        '' AS ip,
+        '' AS ip_prefix,
+        '' AS user_agent,
         distinct_id,
         created_at,
         url_path,
@@ -160,10 +167,17 @@ COPY (
         event_name,
         tag,
         NULL::VARCHAR AS ver,
+        -- **The maps keep their value's type** — the same three maps our
+        -- schema has (text · number · date).
         NULL::MAP(VARCHAR, VARCHAR) AS props_string,
-        NULL::MAP(VARCHAR, VARCHAR) AS props_number,
-        NULL::MAP(VARCHAR, VARCHAR) AS props_date,
-        FALSE AS has_props
+        NULL::MAP(VARCHAR, DOUBLE) AS props_number,
+        NULL::MAP(VARCHAR, TIMESTAMP) AS props_date,
+        -- **The flag is the level the properties are at** (0 none · 1 event ·
+        -- 2 session · 3 visit) — and **the mask** is the site's own
+        -- acceleration bits. Umami's properties are not carried over here, so
+        -- both are empty.
+        0 AS has_props,
+        0 AS props_mask
     FROM events
 ) TO '$OUT/website_event-shape.parquet' (FORMAT PARQUET, COMPRESSION zstd)"
 
@@ -207,7 +221,7 @@ COPY (
         gclid, fbclid, msclkid, ttclid, li_fat_id, twclid,
         lcp, inp, cls, fcp, ttfb,
         event_type, event_name, tag, ver,
-        props_string, props_number, props_date, has_props
+        props_string, props_number, props_date, has_props, props_mask
     FROM numbered n
     JOIN visits v ON v.visit_id = n.visit_id
 ) TO '$OUT/website_event-rewrite.parquet' (FORMAT PARQUET, COMPRESSION zstd)"
