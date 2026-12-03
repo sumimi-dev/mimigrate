@@ -14,8 +14,12 @@
 # | **the rewrite** | Sumimi's own: `event_id` and `visit_id` are v8 uuids (the instance's half + a dense counter), `session_id` is eight bytes |
 #
 # The rest of the reshaping is the same in both: Umami keeps the visitor's
-# browser, device and country in its `session` table, Sumimi keeps them on the
-# event row ⇒ ⇒ the rows are joined and the dimensions are filled in.
+# browser, device and geography in its `session` table, Sumimi keeps them on
+# the event row ⇒ ⇒ the rows are joined and the dimensions are filled in.
+#
+# **The geography is carried over as it is**: Umami's `country` is Sumimi's
+# `region` (the two-letter code), and Umami's `region` is Sumimi's
+# `subdivision` (the ISO 3166-2 code) ⇒ ⇒ no value is translated.
 #
 # **Why the rewrite can be cheap.** Sumimi's event id is not a random uuid: it
 # is the instance's random half plus a counter that only ever grows. The
@@ -92,8 +96,12 @@ COPY (
             s.device,
             s.screen,
             s.language,
-            s.country,
-            s.region,
+            s.distinct_id,
+            -- **Umami's country is our region** (the two-letter code), and
+            -- Umami's region is our subdivision (the ISO 3166-2 code)
+            -- ⇒ ⇒ the values are carried over as they are.
+            s.country AS region,
+            s.region AS subdivision,
             s.city,
             -- **The session's start** — the first event of that visit.
             min(e.created_at) OVER (PARTITION BY e.visit_id) AS session_start
@@ -109,7 +117,7 @@ COPY (
         NULL::VARCHAR AS ip,
         NULL::VARCHAR AS ip_prefix,
         NULL::VARCHAR AS user_agent,
-        NULL::UUID AS user_id,
+        distinct_id,
         created_at,
         url_path,
         url_query,
@@ -127,8 +135,8 @@ COPY (
         device,
         screen,
         language,
-        country,
         region,
+        subdivision,
         city,
         NULL::DOUBLE AS latitude,
         NULL::DOUBLE AS longitude,
@@ -191,9 +199,9 @@ COPY (
         CAST(unhex('$INSTANCE_HEX' || lpad(hex(v.visit_counter), 12, '0')) AS UUID) AS visit_id,
         unhex(substr(md5(session_id::VARCHAR), 1, 16)) AS session_id,
         session_start,
-        ip, ip_prefix, user_agent, user_id, created_at, url_path, url_query, page_title,
+        ip, ip_prefix, user_agent, distinct_id, created_at, url_path, url_query, page_title,
         referrer_domain, referrer_path, referrer_query, referrer_name, hostname, channel,
-        browser, browser_version, os, os_version, device, screen, language, country, region, city,
+        browser, browser_version, os, os_version, device, screen, language, region, subdivision, city,
         latitude, longitude,
         utm_source, utm_medium, utm_campaign, utm_content, utm_term,
         gclid, fbclid, msclkid, ttclid, li_fat_id, twclid,
