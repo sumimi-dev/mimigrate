@@ -1,0 +1,128 @@
+# The release.
+#
+# **Six artefacts** — macOS, Linux and Windows, each in arm64 and x64 — and
+# they are one file each: the tool uses the standard library only, so
+# `go build` produces a static binary for every target in seconds, with no
+# cross-compiler and no Docker.
+#
+# The tag is the version: push `v0.1.0` and the release appears.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The tag to publish (v0.1.0)'
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    name: The binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      # The six targets. `CGO_ENABLED=0` is what makes them static: the file
+      # has to run on a machine with nothing on it.
+      #
+      # The binaries go into `bin/` and the archives into `dist/`: the upload
+      # takes the whole of `dist/`, and a stray directory there would be
+      # uploaded as an asset.
+      - name: The build
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          mkdir -p bin dist
+          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            GOOS="${target%/*}"
+            GOARCH="${target#*/}"
+            extension=""
+            if [ "$GOOS" = "windows" ]; then extension=".exe"; fi
+            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
+              go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+              -o "bin/mimigrate-${GOOS}-${GOARCH}${extension}" ./cmd/mimigrate
+          done
+          ls -la bin/
+
+      - name: The archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in bin/mimigrate-*; do
+            name="$(basename "$file")"
+            if [ "${name##*.}" = "exe" ]; then
+              (cd bin && zip -qr "../dist/${name}.zip" "$name")
+            else
+              tar czf "dist/${name}.tar.gz" -C bin "$name"
+            fi
+          done
+          ls -la dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mimigrate
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: The release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # `gh` needs a repository to talk to: without the checkout it looks for
+      # one in the working directory and gives up.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: The release
+        env:
+          GH_TOKEN: ${{ secrets.GITH_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          {
+            echo "Mimigrate v${VERSION} — the migration between Umami, Plausible and Sumimi."
+            echo
+            echo "One static file per platform: the standard library only, no runtime to install."
+            echo
+            echo "| platform | file |"
+            echo "| --- | --- |"
+            echo "| macOS (Apple Silicon) | \`mimigrate-darwin-arm64.tar.gz\` |"
+            echo "| macOS (Intel) | \`mimigrate-darwin-amd64.tar.gz\` |"
+            echo "| Linux (x86-64) | \`mimigrate-linux-amd64.tar.gz\` |"
+            echo "| Linux (ARM64) | \`mimigrate-linux-arm64.tar.gz\` |"
+            echo "| Windows (x86-64) | \`mimigrate-windows-amd64.exe.zip\` |"
+            echo "| Windows (ARM64) | \`mimigrate-windows-arm64.exe.zip\` |"
+          } > notes.md
+          mapfile -t assets < <(find artifacts -type f | sort)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+            gh release edit "$TAG" --title "Mimigrate v${VERSION}" --notes-file notes.md
+          else
+            gh release create "$TAG" "${assets[@]}" \
+              --title "Mimigrate v${VERSION}" --notes-file notes.md
+          fi
+          echo "published $TAG"
