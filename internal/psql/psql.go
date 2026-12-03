@@ -32,15 +32,21 @@ type Source struct {
 }
 
 // The CSV of one table, written to the file.
+func (s Source) Export(table string, path string) error {
+	return s.ExportQuery(
+		fmt.Sprintf(
+			`COPY (SELECT * FROM "%s") TO STDOUT WITH (FORMAT csv, NULL '\N')`,
+			table,
+		),
+		path,
+	)
+}
+
+// The CSV of a statement, written to the file.
 //
 // **The CSV is a pipe.** PostgreSQL cannot write Parquet, and the CSV is
 // deleted once the Parquet is there — it is only the way between the two.
-func (s Source) Export(table string, path string) error {
-	statement := fmt.Sprintf(
-		`COPY (SELECT * FROM "%s") TO STDOUT WITH (FORMAT csv, NULL '\N')`,
-		table,
-	)
-
+func (s Source) ExportQuery(statement string, path string) error {
 	var command *exec.Cmd
 	switch {
 	case s.ComposeDir != "":
@@ -80,8 +86,7 @@ func (s Source) Export(table string, path string) error {
 	command.Stderr = &stderr
 	if err := command.Run(); err != nil {
 		return fmt.Errorf(
-			"reading %s: %w\n%s",
-			table,
+			"reading the table: %w\n%s",
 			err,
 			strings.TrimSpace(stderr.String()),
 		)

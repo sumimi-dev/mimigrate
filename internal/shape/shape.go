@@ -44,6 +44,21 @@ func quote(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", "''") + "'"
 }
 
+// The script that makes Plausible's shape.
+//
+// **The events and the revenue are two files** — Plausible keeps the revenue
+// beside the event it belongs to, and ours keeps it in a table of its own.
+func PlausibleScript(events, sites, eventsOut, revenueOut string, halves Halves) string {
+	script := scripts.Plausible
+	script = strings.ReplaceAll(script, "{{events}}", quote(events))
+	script = strings.ReplaceAll(script, "{{sites}}", quote(sites))
+	script = strings.ReplaceAll(script, "{{events_out}}", quote(eventsOut))
+	script = strings.ReplaceAll(script, "{{revenue_out}}", quote(revenueOut))
+	script = strings.ReplaceAll(script, "{{event_hex}}", halves.Events)
+	script = strings.ReplaceAll(script, "{{visit_hex}}", halves.Visits)
+	return script
+}
+
 // The instance half — the random bits that are the same in every id this
 // instance mints.
 //
@@ -53,7 +68,7 @@ func quote(path string) string {
 // would have written itself.
 //
 // **There are two halves, not one** — the same random bits in two versions:
-/// the event ids are version 8, the visit ids are version 9, and the two can
+// the event ids are version 8, the visit ids are version 9, and the two can
 // never be the same value.
 //
 // It is drawn once per instance and remembered; here it is drawn once per

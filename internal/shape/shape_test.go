@@ -10,7 +10,7 @@ import (
 // and the variant bits are in their places, and the rest is random.
 //
 // **The ids the migration writes are the ids the product would have written
-/// itself**, so a customer can tell the imported rows from the rows the
+// itself**, so a customer can tell the imported rows from the rows the
 // instance writes.
 func TestTheInstanceHalvesAreSumimisLayout(t *testing.T) {
 	halves, err := NewHalves()

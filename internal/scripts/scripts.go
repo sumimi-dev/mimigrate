@@ -17,3 +17,8 @@ var Convert string
 //
 //go:embed shape.sql
 var Shape string
+
+// Plausible's Parquet becomes Sumimi's shape.
+//
+//go:embed plausible.sql
+var Plausible string
